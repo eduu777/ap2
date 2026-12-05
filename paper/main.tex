@@ -1,0 +1,171 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\begin{document}
+
+\title{Systematic Evaluation of Transfer Learning, Clinical Data Augmentation, and Saliency Sanity in Medical Imaging}
+
+\author{\IEEEauthorblockN{First Author\IEEEauthorrefmark{1}}
+\IEEEauthorblockA{\IEEEauthorrefmark{1}Department of Computer Science, University Name\\
+Email: author@university.edu}}
+
+\maketitle
+
+\begin{abstract}
+\textbf{Context:} Transfer learning from natural-image backbones is standard in medical computer vision, yet optimal pretraining regimes, fine-tuning schedules, domain-valid augmentations, and explanation faithfulness remain under-verified under strict patient-level protocols.
+\textbf{Objective:} We systematically benchmark supervised convolutional and Vision Transformer (ViT) backbones, self-supervised DINOv2, and medical-domain pretraining (RAD-DINO) against classical handcrafted baselines from TP1.
+\textbf{Methods:} Using the complete official cohort without subsampling and strict patient-disjoint \texttt{StratifiedGroupKFold} splits, we evaluate frozen linear probing versus end-to-end fine-tuning across three random seeds (42, 123, 2026), ablate fine-tuning schedules (constant LR, cosine warmup, gradual LP-FT/LLRD) and clinical augmentations, and assess statistical significance via patient-level stratified bootstrap ($B=1000$) and paired DeLong tests. Model explanations from Grad-CAM++ and Captum Integrated Gradients are audited without cherry-picking and subjected to Adebayo weight-randomization sanity checks.
+\textbf{Results:} [Insert summary of Block A--C gains over TP1 classical baseline, $p$-values, and Adebayo Spearman correlation drop from generated Tables I--III.]
+\textbf{Conclusion:} [Insert concise clinical and methodological takeaway on domain pretraining, anatomically valid augmentation, and verified attribution faithfulness.]
+\end{abstract}
+
+\begin{IEEEkeywords}
+Medical Imaging, Transfer Learning, Vision Transformers, DINOv2, Data Augmentation, Explainable AI, Sanity Checks.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Deep neural networks pre-trained on large-scale datasets have transformed medical image analysis, frequently surpassing handcrafted radiomics and texture descriptors (e.g., GLCM, HOG, LBP) explored in prior benchmarks (TP1). However, deploying transfer learning in clinical workflows requires addressing critical methodological pitfalls: patient-level data leakage, suboptimal fine-tuning schedules that distort pre-trained representations, anatomically invalid data augmentations (such as horizontal flipping in posteroanterior chest radiographs that inverts cardiac situs), and unverified post-hoc saliency maps.
+
+To establish rigorous empirical evidence on our target Kaggle medical challenge, this study investigates four explicit research questions:
+\begin{itemize}
+    \item \textbf{RQ1 (Representation Transfer \& Domain Pretraining):} How do frozen linear probes compare against end-to-end fine-tuning across CNNs, supervised ViTs, self-supervised DINOv2, and domain-specific medical backbones (RAD-DINO), and do they significantly outperform the TP1 classical baseline?
+    \item \textbf{RQ2 (Fine-Tuning Dynamics):} Does learning rate scheduling with linear warmup and cosine annealing, or gradual LP-FT/layer-wise decay, improve convergence and generalization over constant-rate fine-tuning?
+    \item \textbf{RQ3 (Clinical Data Augmentation):} To what extent does an anatomically constrained augmentation policy outperform unaugmented training and aggressive non-domain distortions?
+    \item \textbf{RQ4 (Explanation Faithfulness):} Do Grad-CAM++ and Integrated Gradients highlight clinically meaningful regions consistently across architectures, and do they pass Adebayo's cascading weight-randomization sanity check?
+\end{itemize}
+
+\section{Related Work}
+Modern visual backbones span modernized convolutional architectures such as ConvNeXt~\cite{liu2022convnet} and Vision Transformers~\cite{dosovitskiy2020image}. Self-supervised foundation models like DINOv2~\cite{oquab2023dinov2} learn dense semantic features transferable across domains, motivating domain-specific adaptations such as RAD-DINO~\cite{perez2024raddino} trained on large-scale radiology corpora. For optimization, Kumar et al.~\cite{kumar2022finetuning} showed that linear probing followed by fine-tuning (LP-FT) preserves pre-trained features under distribution shift. In explainable medical AI, Grad-CAM++~\cite{chattopadhay2018grad} and Integrated Gradients~\cite{sundararajan2017axiomatic} are widely adopted, yet Adebayo et al.~\cite{adebayo2018sanity} demonstrated that visual plausibility alone is insufficient without model parameter sensitivity tests.
+
+\section{Methods}
+\subsection{Cohort Integrity and Patient-Level Partitioning}
+All experiments use the complete official dataset without subsampling. Every image is audited programmatically prior to splitting; corrupted or unreadable files are excluded and logged in \texttt{outputs/logs/corrupted\_files.json}. Single-channel medical scans (e.g., DICOM with rescale slope/intercept and \texttt{MONOCHROME1} polarity correction) are converted to 3-channel RGB tensors and normalized using each backbone's pretraining statistics. When public labeled validation splits are unavailable, we enforce zero patient leakage via \texttt{StratifiedGroupKFold} ($K=5$) grouped by \texttt{patient\_id}. Model selection, early stopping, and binary decision thresholds (Youden's $J$ or maximum $F_1$) are determined exclusively on the validation split.
+
+\subsection{Experimental Matrix (Blocks A, B, and C)}
+All configurations are evaluated across three fixed seeds (\texttt{42, 123, 2026}) using FP16 mixed precision (\texttt{torch.amp.autocast}) and AdamW on Kaggle T4/P100 GPUs:
+\begin{itemize}
+    \item \textbf{Block A (Transfer Learning):} Compares ImageNet CNN (\texttt{convnext\_tiny}, frozen vs. fine-tuned), supervised ViT (\texttt{vit\_base}, fine-tuned), self-supervised DINOv2 (\texttt{vit\_base\_patch14\_dinov2} with positional embedding interpolation at $224{\times}224$, frozen vs. fine-tuned), and medical-domain \texttt{RAD-DINO} (fine-tuned).
+    \item \textbf{Block B (Fine-Tuning Ablation):} Evaluates the best Block~A architecture under (1) constant LR, (2) linear warmup (10\%) + cosine annealing, and (3) gradual LP-FT unfreezing / layer-wise LR decay (LLRD).
+    \item \textbf{Block C (Augmentation Ablation):} Evaluates the best Block~A+B setup under (1) \texttt{none} (resize + normalize only), (2) \texttt{principal} (mild affine rotation $\pm10^\circ$, scale/shift, moderate brightness/contrast, strictly disabling invalid lateral flips), and (3) \texttt{alternativa} (stronger affine, elastic/grid distortions, color jitter, and Gaussian noise).
+\end{itemize}
+
+\subsection{Statistical Protocol and Explainability}
+We report Mean $\pm$ SD across seeds alongside 95\% confidence intervals via stratified patient-level bootstrap ($B=1000$). Pairwise significance is assessed with exact two-sided DeLong tests~\cite{delong1988comparing} for ROC-AUC and paired patient-level bootstrap for other metrics or TP1 baseline comparisons, plus subgroup stratification. For XAI, we deterministically select top-2 TP, FP, FN, TN, and near-threshold cases (zero cherry-picking), compare Grad-CAM++ and Captum Integrated Gradients across CNN, ViT/Medical, and frozen models, and run Adebayo's top-down cascading weight randomization tracking Spearman rank correlation.
+
+\section{Results}
+\subsection{Transfer Learning and Baselines (RQ1)}
+Table~\ref{tab:blockA} summarizes Block~A performance alongside TP1 baselines, parameter counts, and training speed, while Fig.~\ref{fig:roc} displays ROC curves across transfer regimes.
+
+\IfFileExists{../outputs/tables/table1_blockA_transfer.tex}{%
+  \input{../outputs/tables/table1_blockA_transfer.tex}%
+}{%
+  \begin{table}[t]\centering\scriptsize
+  \caption{Block A transfer learning results (populate by running \texttt{src/evaluate\_stats.py}).}
+  \label{tab:blockA}
+  \begin{tabular}{lcc}
+  \toprule
+  Model / Regime & Primary Metric (Mean $\pm$ SD) & 95\% CI \\
+  \midrule
+  TP1 Classic Baseline & 0.782 & -- \\
+  Deep Learning Runs & Pending Kaggle execution & -- \\
+  \bottomrule
+  \end{tabular}
+  \end{table}
+}
+
+\begin{figure}[t]
+\centering
+\IfFileExists{../outputs/figures/roc_curves_blockA.pdf}{%
+  \includegraphics[width=0.92\linewidth]{../outputs/figures/roc_curves_blockA.pdf}%
+}{%
+  \fbox{\parbox{0.85\linewidth}{\centering\vspace{1.2cm}ROC Curves Figure (\texttt{roc\_curves\_blockA.pdf}) generated by \texttt{02\_regenerate\_paper\_artifacts.ipynb}\vspace{1.2cm}}}%
+}
+\caption{ROC curve comparison across Block A frozen and fine-tuned architectures.}
+\label{fig:roc}
+\end{figure}
+
+\subsection{Fine-Tuning and Augmentation Ablations (RQ2--RQ3)}
+Table~\ref{tab:ablations} reports Block~B and Block~C ablations, Fig.~\ref{fig:auggrid} illustrates the clinical augmentation policy, and Table~\ref{tab:stats} details all paired hypothesis tests ($p$-values). Stratified subgroup metrics are reported in Table~\ref{tab:subgroups}.
+
+\IfFileExists{../outputs/tables/table2_ablations_BC.tex}{%
+  \input{../outputs/tables/table2_ablations_BC.tex}%
+}{}
+
+\IfFileExists{../outputs/tables/table3_statistical_tests.tex}{%
+  \input{../outputs/tables/table3_statistical_tests.tex}%
+}{}
+
+\IfFileExists{../outputs/tables/table4_subgroup_analysis.tex}{%
+  \input{../outputs/tables/table4_subgroup_analysis.tex}%
+}{}
+
+\begin{figure}[t]
+\centering
+\IfFileExists{../outputs/figures/augmentation_grid.pdf}{%
+  \includegraphics[width=0.98\linewidth]{../outputs/figures/augmentation_grid.pdf}%
+}{%
+  \fbox{\parbox{0.9\linewidth}{\centering\vspace{0.9cm}Augmentation Grid (\texttt{augmentation\_grid.pdf})\vspace{0.9cm}}}%
+}
+\caption{Original medical scan alongside five stochastic realizations from the clinically constrained \texttt{principal} augmentation policy.}
+\label{fig:auggrid}
+\end{figure}
+
+\subsection{Explainability and Sanity Verification (RQ4)}
+Fig.~\ref{fig:xai} contrasts Grad-CAM++ and Integrated Gradients across architectures on unbiasedly selected TP, FP, FN, TN, and near-threshold cases, while Fig.~\ref{fig:adebayo} verifies saliency sensitivity under Adebayo weight randomization.
+
+\begin{figure}[t]
+\centering
+\IfFileExists{../outputs/figures/explainability_panel.pdf}{%
+  \includegraphics[width=0.98\linewidth]{../outputs/figures/explainability_panel.pdf}%
+}{%
+  \fbox{\parbox{0.9\linewidth}{\centering\vspace{1.1cm}Explainability Panel (\texttt{explainability\_panel.pdf})\vspace{1.1cm}}}%
+}
+\caption{Unbiased multi-architecture comparison of Grad-CAM++ and Integrated Gradients across TP, FP, FN, TN, and near-threshold cases.}
+\label{fig:xai}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\IfFileExists{../outputs/figures/adebayo_sanity.pdf}{%
+  \includegraphics[width=0.98\linewidth]{../outputs/figures/adebayo_sanity.pdf}%
+}{%
+  \fbox{\parbox{0.9\linewidth}{\centering\vspace{1.0cm}Adebayo Sanity Check (\texttt{adebayo\_sanity.pdf})\vspace{1.0cm}}}%
+}
+\caption{Adebayo cascading weight randomization sanity test showing Spearman rank correlation decay from original weights to 100\% randomization.}
+\label{fig:adebayo}
+\end{figure}
+
+\section{Discussion}
+[Discuss empirical answers to RQ1--RQ4 based on Tables~I--IV: (1) magnitude and statistical significance of fine-tuning and medical-domain pretraining over frozen features and TP1 handcrafted baselines; (2) stability/convergence gains of warmup+cosine or LP-FT/LLRD; (3) clinical validity of preserving anatomical orientation vs.\ aggressive distortions; (4) failure-mode analysis on FP/FN/borderline cases and quantitative Adebayo sensitivity confirming model-faithful explanations; and (5) subgroup robustness and Kaggle GPU compute efficiency.]
+
+\section{Conclusion}
+We presented a leak-free, reproducible evaluation of transfer learning, optimization schedules, clinical data augmentation, and explainability sanity checks for medical imaging. Our modular pipeline enables direct regeneration of all statistical tables and publication figures from saved checkpoints and out-of-sample predictions.
+
+\begin{thebibliography}{1}
+\bibitem{liu2022convnet}
+Z.~Liu et al., ``A ConvNet for the 2020s,'' in \emph{Proc. IEEE/CVF CVPR}, 2022, pp.~11976--11986.
+\bibitem{dosovitskiy2020image}
+A.~Dosovitskiy et al., ``An image is worth 16x16 words: Transformers for image recognition at scale,'' in \emph{ICLR}, 2021.
+\bibitem{oquab2023dinov2}
+M.~Oquab et al., ``DINOv2: Learning robust visual features without supervision,'' \emph{TMLR}, 2024.
+\bibitem{perez2024raddino}
+F.~P{\'e}rez-Garc{\'i}a et al., ``RAD-DINO: Exploring scalable medical image encoders beyond text supervision,'' \emph{arXiv:2401.10815}, 2024.
+\bibitem{kumar2022finetuning}
+A.~Kumar et al., ``Fine-tuning can distort pretrained features and underperform out-of-distribution,'' in \emph{ICLR}, 2022.
+\bibitem{chattopadhay2018grad}
+A.~Chattopadhay et al., ``Grad-CAM++: Generalized gradient-based visual explanations for deep convolutional networks,'' in \emph{WACV}, 2018.
+\bibitem{sundararajan2017axiomatic}
+M.~Sundararajan, A.~Taly, and Q.~Yan, ``Axiomatic attribution for deep networks,'' in \emph{ICML}, 2017.
+\bibitem{adebayo2018sanity}
+J.~Adebayo et al., ``Sanity checks for saliency maps,'' in \emph{NeurIPS}, 2018.
+\bibitem{delong1988comparing}
+E.~R. DeLong, D.~M. DeLong, and D.~L. Clarke-Pearson, ``Comparing the areas under two or more correlated receiver operating characteristic curves: A nonparametric approach,'' \emph{Biometrics}, vol.~44, no.~3, pp.~837--845, 1988.
+\end{thebibliography}
+
+\end{document}

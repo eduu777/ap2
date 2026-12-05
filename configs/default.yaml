@@ -1,0 +1,136 @@
+# ==============================================================================
+# TP2 - Medical Computer Vision: Transfer Learning, Augmentation & Explainability
+# Default configuration (example pre-configured for RSNA Pneumonia Detection;
+# adapt paths, columns, modality flags, and TP1 baselines to your challenge).
+# ==============================================================================
+
+experiment:
+  name: "tp2_medical_dl"
+  challenge_name: "RSNA Pneumonia Detection"
+  modality: "Chest X-Ray (PA/AP)"
+  allow_horizontal_flip: false   # CRITICAL: false for chest X-rays (situs/heart laterality)
+  task_type: "binary"            # "binary" or "multiclass"
+  num_classes: 1                 # 1 for binary BCEWithLogits; >=2 for multiclass CE
+  primary_metric: "roc_auc"      # "roc_auc", "pr_auc", "f1_macro", "qwk"
+  threshold_criterion: "youden"  # "youden" or "f1" (selected ONLY on validation set)
+  seeds: [42, 123, 2026]
+
+paths:
+  data_dir: "/kaggle/input/rsna-pneumonia-detection-challenge"
+  train_csv: "/kaggle/input/rsna-pneumonia-detection-challenge/stage_2_train_labels.csv"
+  val_csv: null                  # Optional official labeled validation CSV
+  test_csv: null                 # Optional official labeled test CSV
+  image_dir: "/kaggle/input/rsna-pneumonia-detection-challenge/stage_2_train_images"
+  test_image_dir: "/kaggle/input/rsna-pneumonia-detection-challenge/stage_2_test_images"
+  metadata_csv: null             # Optional extra metadata CSV merged on image_id/patient_id
+  bbox_csv: "/kaggle/input/rsna-pneumonia-detection-challenge/stage_2_train_labels.csv"
+  output_dir: "outputs"
+
+columns:
+  patient_id: "patientId"
+  exam_id: "patientId"
+  image_id: "patientId"
+  image_path: null               # If null, constructed from image_dir / <image_id><image_ext>
+  image_ext: ".dcm"              # ".dcm", ".png", ".jpg", etc.
+  target: "Target"
+  subgroup: "ViewPosition"       # Optional subgroup column (falls back to "all" if absent)
+  bbox_cols: ["x", "y", "width", "height"]  # XYWH format in original image pixels
+
+data:
+  image_size: 224
+  n_splits: 5
+  val_fold: 0
+  test_fold: null                # Set to e.g. 4 if challenge has no public labeled test set
+  verify_images: true            # Scan and log unreadable/corrupted images without subsampling
+  num_workers: 2
+  pin_memory: true
+
+training:
+  epochs: 15
+  batch_size: 32
+  amp: true
+  early_stopping_patience: 5
+  grad_clip_norm: 1.0
+  weight_decay: 1.0e-4
+  lr_frozen_head: 1.0e-3
+  lr_cnn: 1.0e-4
+  lr_vit: 5.0e-5
+  warmup_ratio: 0.10
+  llrd_decay: 0.75               # Layer-wise LR decay factor (or LP-FT unfreeze schedule)
+  gradual_lp_epochs: 3           # Stage 1 linear-probe epochs before gradual unfreezing
+  gradual_unfreeze_mode: "lp_ft" # "lp_ft" or "llrd"
+  pos_weight_auto: false         # Optional inverse-frequency pos_weight for imbalanced binary
+
+# Model registry: maps CLI --model names to pretrained backbones and normalization stats
+models:
+  convnext_tiny:
+    backend: "timm"
+    model_id: "convnext_tiny.fb_in22k_ft_in1k"
+    family: "cnn"
+    lr: 1.0e-4
+    mean: [0.485, 0.456, 0.406]
+    std: [0.229, 0.224, 0.225]
+  efficientnet_b0:
+    backend: "timm"
+    model_id: "efficientnet_b0"
+    family: "cnn"
+    lr: 1.0e-4
+    mean: [0.485, 0.456, 0.406]
+    std: [0.229, 0.224, 0.225]
+  vit_base:
+    backend: "timm"
+    model_id: "vit_base_patch16_224"
+    family: "vit"
+    lr: 5.0e-5
+    mean: [0.5, 0.5, 0.5]
+    std: [0.5, 0.5, 0.5]
+  swin_tiny:
+    backend: "timm"
+    model_id: "swin_tiny_patch4_window7_224"
+    family: "vit"
+    lr: 5.0e-5
+    mean: [0.485, 0.456, 0.406]
+    std: [0.229, 0.224, 0.225]
+  dinov2_base:
+    backend: "timm"
+    model_id: "vit_base_patch14_dinov2.lvd142m"
+    family: "dinov2"
+    lr: 5.0e-5
+    mean: [0.485, 0.456, 0.406]
+    std: [0.229, 0.224, 0.225]
+  rad_dino:
+    backend: "hf"
+    model_id: "microsoft/rad-dino"
+    family: "medical"
+    lr: 5.0e-5
+    mean: [0.485, 0.456, 0.406]
+    std: [0.229, 0.224, 0.225]
+  txrv_densenet:
+    backend: "txrv"
+    model_id: "densenet121-res224-all"
+    family: "medical"
+    lr: 1.0e-4
+    mean: [0.485, 0.456, 0.406]
+    std: [0.229, 0.224, 0.225]
+
+tp1_baselines:
+  trivial:
+    name: "DummyClassifier (most_frequent)"
+    metric_name: "ROC-AUC"
+    value: 0.500
+  classic:
+    name: "LightGBM (GLCM + HOG + LBP)"
+    metric_name: "ROC-AUC"
+    value: 0.782
+
+stats:
+  n_bootstrap: 1000
+  confidence_level: 0.95
+  alpha: 0.05
+
+explainability:
+  n_per_bucket: 2                # Top-k TP, FP, FN, TN + near-threshold cases
+  ig_steps: 24
+  occlusion_patch: 16
+  occlusion_stride: 8
+  sanity_seed: 42
